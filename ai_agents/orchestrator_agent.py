@@ -29,7 +29,7 @@ class OrchestratorAgent:
                 "Always provide clear task breakdown and agent assignments."
             ),
             model="gpt-4o",
-            tool=[
+            tools=[
                 self._delegate_to_database_agent,
                 self._delegate_to_sales_agent,
                 self._execute_parallel_tasks,
