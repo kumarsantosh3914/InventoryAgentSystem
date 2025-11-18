@@ -1,132 +1,118 @@
-import asyncio
 import json
-from pyexpat import model
-from typing import List, Dict, Any
-from agents import Agent, function_tool, Runner
+from typing import List
+from agents import Agent, Runner, function_tool
+
 
 class PlanningAgent:
     """
-    Create multi-step plans for complext tasks.
-    Uses ReAct (Reasoning + Acting) pattern for planning.
+    Creates multi-step plans for complex tasks and keeps lightweight state about the latest plan.
+    The tools are defined inside __init__ so they can capture the instance via closure.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
+        self.current_plan: dict | None = None
+        self.plan_history: List[dict] = []
+
+        @function_tool
+        def create_plan(goal: str) -> str:
+            """
+            Build a structured execution plan for the provided goal.
+            """
+            plan = {
+                "goal": goal,
+                "steps": [
+                    {"step": 1, "description": "Analyze requirements", "status": "pending"},
+                    {"step": 2, "description": "Gather current inventory data", "status": "pending"},
+                    {"step": 3, "description": "Identify actions and assign agents", "status": "pending"},
+                    {"step": 4, "description": "Execute actions and monitor progress", "status": "pending"},
+                    {"step": 5, "description": "Summarize results and next steps", "status": "pending"},
+                ],
+                "created": True,
+            }
+
+            self.current_plan = plan
+            self.plan_history.append(plan)
+
+            return json.dumps(plan, indent=2)
+
+        @function_tool
+        def validate_plan() -> str:
+            """
+            Validate that a plan exists and each step has a description.
+            """
+            if not self.current_plan:
+                return "No current plan. Use create_plan first."
+
+            missing_description = [
+                step for step in self.current_plan["steps"] if not step.get("description")
+            ]
+            if missing_description:
+                return f"Plan validation failed: steps missing description {missing_description}"
+
+            self.current_plan["validated"] = True
+            return "Plan validated successfully."
+
+        @function_tool
+        def update_step_status(step_number: int, status: str) -> str:
+            """
+            Update the status of a specific step in the current plan.
+            """
+            if not self.current_plan:
+                return "No current plan. Use create_plan first."
+
+            step = next(
+                (item for item in self.current_plan["steps"] if item["step"] == step_number),
+                None,
+            )
+            if not step:
+                return f"Step {step_number} not found."
+
+            allowed_status = {"pending", "in_progress", "completed", "blocked"}
+            if status not in allowed_status:
+                return f"Invalid status '{status}'. Allowed: {sorted(allowed_status)}"
+
+            step["status"] = status
+            return json.dumps(step, indent=2)
+
+        @function_tool
+        def add_follow_up_step(summary: str) -> str:
+            """
+            Add a follow-up step to the plan. Multiple steps can be added by providing
+            a semicolon separated string.
+            """
+            if not self.current_plan:
+                return "No current plan. Use create_plan first."
+
+            summaries = [item.strip() for item in summary.split(";") if item.strip()]
+            if not summaries:
+                return "No follow-up description supplied."
+
+            next_index = len(self.current_plan["steps"]) + 1
+            for text in summaries:
+                self.current_plan["steps"].append(
+                    {"step": next_index, "description": text, "status": "pending"}
+                )
+                next_index += 1
+
+            self.current_plan["adapted"] = True
+            return json.dumps(self.current_plan["steps"], indent=2)
+
         self.agent = Agent(
             name="Planning Agent",
             instructions=(
-                "You are planning agent that create detailed execution plans."
-                "Your process."
-                "1. ANALYZE the goal and understand requirements"
-                "2. BREAK DOWN into sequentail steps"
-                "3. IDENTITY dependencies between steps"
-                "4. VALIDATE plan feasibility"
-                "5. OPTIMIZE step order for efficiency"
-                "6. EXECUTE plan step by step"
-                "Always think step-by-step and explain your reasoning."
+                "You are a planning specialist. For every request you: "
+                "1) produce a structured multi-step plan, "
+                "2) validate the plan, "
+                "3) track progress by updating step status, and "
+                "4) add follow-up steps when new information arrives."
             ),
             model="gpt-4o",
-            tools=[
-                self._create_plan,
-                self._validate_plan,
-                self._execute_step,
-                self._adapt_plan
-            ]
+            tools=[create_plan, validate_plan, update_step_status, add_follow_up_step],
         )
-        self.current_plan = None
-        self.plan_history = []
 
-@function_tool
-def _create_plan(self, goal: str) -> str:
-    """Create a detailed execution plan for a given goal."""
-    # Example plan structure
-    plan = {
-        "goal": goal,
-        "steps": [
-            {"step": 1, "action": "Analyze requirements", "agent": "Planning"},
-            {"step": 2, "action": "Check current state", "agent": "Database"},
-            {"step": 3, "action": "Execute main task", "agent": "Sales"},
-            {"step": 4, "action": "Verify results", "agent": "Database"},
-            {"step": 5, "action": "Generate report", "agent": "Analytics"}
-        ],
-        "dependencies": {
-            "2": ["1"],
-            "3": ["2"],
-            "4": ["3"],
-            "5": ["4"]
-        },
-        "status": "created"
-    }
-
-    self.current_plan = plan
-    self.plan_history.append(plan)
-
-    plan_str = json.dumps(plan, indent=2)
-    return f"Plan created:\n{plan_str}"
-
-@function_tool
-def _validate_plan(self, plan_description: str) -> str:
-    """Validate if a plan is fessible and complete."""
-    if not self.current_plan:
-        return "No plan to validate. Create a plan first."
-    
-    # Check if all steps have agents assigned
-    missing_agents = [step for step in self.current_plan["steps"]
-                     if not step.get("agent")]
-                    
-    if missing_agents:
-        return f"Plan validation failed: Steps {missing_agents} lack agent assignment"
-    
-    # Check dependencies
-    steps = {str(s["step"]): s for s in self.current_plan["steps"]}
-    for step_num, deps in self.current_plan["dependencies"].items():
-        for dep in deps:
-            if dep not in steps:
-                return f"Plan validation falied: Step {step_num} depends on missing step {dep}"
-            
-    self.current_plan["status"] = "validated"
-    return "Plan validated successfully. All steps have agents and dependencies are satisfied."
-
-@function_tool
-async def _execute_step(self, step_number: int, step_action: str) -> str:
-    """Execute a single step of the plan."""
-    if not self.current_plan:
-        return "No plan to execute. Create plan first."
-
-    step = next((s for s in self.current_plan["steps"] if s["step"] == step_number), None)
-    if not step:
-        return f"Step {step_number} not found in plan"
-
-    step["status"] = "executing"
-    # In real implementation, delegate to appropriate agent
-    result = f"Step {step_number} ({step_action}) executed successfully"
-    step["status"] = "completed"
-    step["result"] = result
-
-    return result
-
-@function_tool
-def _adapt_plan(self, reason: str, new_steps: List[Dict]) -> str:
-    """Adapt the plan when obstacles are encountered."""
-    if not self.current_plan:
-        return "No plan to adapt. Create a plan first."
-    
-    # Add new steps or modify existing ones
-    current_step_count = len(self.current_plan["steps"])
-    for i, new_step in enumerate(new_steps, start=current_step_count + 1):
-        new_step["step"] = i
-        self.current_plan["steps"].append(new_step)
-
-    self.current_plan["status"] = "adapted"
-    self.current_plan["adaptation_reason"] = reason
-
-    return f"Plan adapted: {reason}. New steps added: {len(new_steps)}"
-
-async def run_task(self, message: str) -> str:
-    """Create and execute a plan for the given task."""
-    # Frist, create a plan
-    plan_result = await Runner.run(
-        self.agent,
-        f"Create a detailed plan for: {message}"
-    )
-
-    return plan_result.final_output
+    async def run_task(self, message: str) -> str:
+        """
+        Execute a planning task using the configured agent.
+        """
+        result = await Runner.run(self.agent, message)
+        return result.final_output

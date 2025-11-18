@@ -21,7 +21,41 @@ class ReplenishmentAgent:
         self.reorder_quantity_multiplier = reorder_quantity_multiplier
         self.db_agent = DatabaseManagerAgent()
         self.analytics_agent = AnalyticsAgent(db_path)
-        
+
+        @function_tool
+        def check_inventory_levels() -> str:
+            return self._check_inventory_levels()
+
+        @function_tool
+        def calculate_reorder_quantity(
+            product_name: str,
+            current_stock: int,
+            average_daily_sales: float = 1.0,
+        ) -> str:
+            return self._calculate_reorder_quantity(
+                product_name, current_stock, average_daily_sales
+            )
+
+        @function_tool
+        def generate_purchase_order(
+            product_name: str,
+            quantity: int,
+            supplier: str = "Default Supplier",
+        ) -> str:
+            return self._generate_purchase_order(product_name, quantity, supplier)
+
+        @function_tool
+        def check_reorder_points() -> str:
+            return self._check_reorder_points()
+
+        @function_tool
+        async def simulate_supplier_order(product_name: str, quantity: int) -> str:
+            return await self._simulate_supplier_order(product_name, quantity)
+
+        @function_tool
+        async def update_inventory_on_delivery(product_name: str, quantity: int) -> str:
+            return await self._update_inventory_on_delivery(product_name, quantity)
+
         self.agent = Agent(
             name="Replenishment Agent",
             instructions=(
@@ -37,16 +71,15 @@ class ReplenishmentAgent:
             ),
             model="gpt-4o",
             tools=[
-                self._check_inventory_levels,
-                self._calculate_reorder_quantity,
-                self._generate_purchase_order,
-                self._check_reorder_points,
-                self._simulate_supplier_order,
-                self._update_inventory_on_delivery
-            ]
+                check_inventory_levels,
+                calculate_reorder_quantity,
+                generate_purchase_order,
+                check_reorder_points,
+                simulate_supplier_order,
+                update_inventory_on_delivery,
+            ],
         )
     
-    @function_tool
     def _check_inventory_levels(self) -> str:
         """Check current inventory levels for all products."""
         conn = sqlite3.connect(self.db_path)
@@ -75,11 +108,10 @@ class ReplenishmentAgent:
             "inventory_levels": inventory_status,
             "reorder_threshold": self.reorder_threshold
         }, indent=2)
-    
-    @function_tool
+
     def _calculate_reorder_quantity(self, product_name: str, 
-                                   current_stock: int, 
-                                   average_daily_sales: float = 1.0) -> str:
+                                    current_stock: int, 
+                                    average_daily_sales: float = 1.0) -> str:
         """Calculate optimal reorder quantity based on current stock and sales velocity."""
         days_of_stock = current_stock / average_daily_sales if average_daily_sales > 0 else 30
         
@@ -101,8 +133,7 @@ class ReplenishmentAgent:
             "reorder_quantity": reorder_quantity,
             "recommendation": f"Order {reorder_quantity} units"
         }, indent=2)
-    
-    @function_tool
+
     def _check_reorder_points(self) -> str:
         """Check which products have reached reorder points."""
         conn = sqlite3.connect(self.db_path)
@@ -131,10 +162,9 @@ class ReplenishmentAgent:
             "products_needing_reorder": products_to_reorder,
             "count": len(products_to_reorder)
         }, indent=2)
-    
-    @function_tool
+
     def _generate_purchase_order(self, product_name: str, quantity: int, 
-                                supplier: str = "Default Supplier") -> str:
+                                 supplier: str = "Default Supplier") -> str:
         """Generate a purchase order for inventory replenishment."""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -164,8 +194,7 @@ class ReplenishmentAgent:
         conn.close()
         
         return json.dumps(purchase_order, indent=2)
-    
-    @function_tool
+
     async def _simulate_supplier_order(self, product_name: str, quantity: int) -> str:
         """Simulate placing an order with a supplier (in production, would call supplier API)."""
         # Simulate order processing
@@ -178,8 +207,7 @@ class ReplenishmentAgent:
             "message": f"Purchase order {po['po_number']} placed successfully",
             "purchase_order": po
         }, indent=2)
-    
-    @function_tool
+
     async def _update_inventory_on_delivery(self, product_name: str, quantity: int) -> str:
         """Update inventory when a delivery arrives."""
         conn = sqlite3.connect(self.db_path)

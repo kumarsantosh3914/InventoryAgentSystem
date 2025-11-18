@@ -1,97 +1,91 @@
 import asyncio
-from typing import List, Dict, Any
-from unittest import result
-from agents import Agent, function_tool, Runner
+from typing import List
+from agents import Agent, Runner, function_tool
 from ai_agents.database_manager_agent import DatabaseManagerAgent
 from ai_agents.product_sales_agent import ProductSalesAgent
+from ai_agents.analytics_agent import AnalyticsAgent
+
 
 class OrchestratorAgent:
     """
-    Coordinates multiple agents to execute complext tasks.
-    Acts as a central coordinator that routes tasks to appropriate agents.
+    Coordinates specialised agents and routes subtasks to them.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.db_agent = DatabaseManagerAgent()
         self.sales_agent = ProductSalesAgent()
-        # Initialize other agents as needed
+        self.analytics_agent = AnalyticsAgent()
+
+        @function_tool
+        async def delegate_to_database(task: str) -> str:
+            """Send a task to the database agent."""
+            result = await self.db_agent.run_task(task)
+            return f"Database agent response: {result}"
+
+        @function_tool
+        async def delegate_to_sales(task: str) -> str:
+            """Send a task to the sales agent."""
+            result = await self.sales_agent.run_task(task)
+            return f"Sales agent response: {result}"
+
+        @function_tool
+        async def execute_parallel(tasks_csv: str) -> str:
+            """
+            Execute multiple tasks concurrently. Tasks should be supplied as a comma separated string.
+            """
+            tasks = [item.strip() for item in tasks_csv.split(",") if item.strip()]
+            if not tasks:
+                return "No tasks supplied for parallel execution."
+
+            async_calls = []
+            for task in tasks:
+                lower = task.lower()
+                if "inventory" in lower or "database" in lower:
+                    async_calls.append(self.db_agent.run_task(task))
+                elif "sell" in lower or "sale" in lower:
+                    async_calls.append(self.sales_agent.run_task(task))
+                elif "report" in lower or "analysis" in lower:
+                    async_calls.append(self.analytics_agent.run_task(task))
+                else:
+                    async_calls.append(self.sales_agent.run_task(task))
+
+            results = await asyncio.gather(*async_calls, return_exceptions=True)
+            return str(results)
+
+        @function_tool
+        async def coordinate_workflow(workflow_description: str) -> str:
+            """
+            Execute a predefined workflow (inventory -> sales -> analytics).
+            """
+            steps = []
+
+            inventory_check = await self.db_agent.run_task(
+                "Review inventory levels for the requested workflow"
+            )
+            steps.append(f"Inventory step: {inventory_check}")
+
+            sales_step = await self.sales_agent.run_task(
+                "Simulate order fulfilment for the workflow"
+            )
+            steps.append(f"Sales step: {sales_step}")
+
+            analytics_step = await self.analytics_agent.run_task(
+                "Provide a short summary report"
+            )
+            steps.append(f"Analytics step: {analytics_step}")
+
+            return "\n".join(steps)
 
         self.agent = Agent(
             name="Orchestrator",
             instructions=(
-                "You are an orchestrator agent that coordinates multiple specialized agents."
-                "Your role is to:"
-                "- Analyze incoming tasks and break them down into subtasks"
-                "- Route subtasks to appropriate specialized agents"
-                "- Coordinate parallel execution when possible"
-                "- Aggregate results from multiple agents"
-                "- Handle agent communication and data flow"
-                "Always provide clear task breakdown and agent assignments."
+                "Route complex inventory tasks to the correct specialist agent. "
+                "When a user asks for a multi-step workflow, break it down and coordinate the agents."
             ),
             model="gpt-4o",
-            tools=[
-                self._delegate_to_database_agent,
-                self._delegate_to_sales_agent,
-                self._execute_parallel_tasks,
-                self._coordinate_workflow
-            ]
+            tools=[delegate_to_database, delegate_to_sales, execute_parallel, coordinate_workflow],
         )
 
-@function_tool
-async def _delegate_to_database_agent(self, task: str) -> str:
-    """Delegate database-related tasks to DatabaseManagementAgent."""
-    result = await self.db_agent.run_task(task)
-    return f"Dtabase Agent Result: {result}"
-
-@function_tool
-async def _delegate_to_sales_agent(self, task: str) -> str:
-    """Delegate sales-related tasks to ProductSalesAgent"""
-    result = await self.sales_agent.run_task(task)
-    return f"Sales Agent Result: {result}"
-
-@function_tool
-async def _execute_parallel_tasks(self, tasks: List[str]) -> str:
-    """Execute multiple tasks in parallel across different agents."""
-    result = []
-    async_tasks = []
-
-    for task in tasks:
-        # Route task to appropriate agent
-        if "database" in task.lower() or "inventory" in task.lower():
-            async_tasks.append(self.db_agent.run_task(task))
-        elif "sell" in task.lower() or "sales" in task.lower():
-            async_tasks.append(self.sales_agent.run_task(task))
-        
-    # Execute all tasks in parallel
-    results = await asyncio.gather(*async_tasks)
-    return f"Parallel execution completed. Results: {results}"
-
-@function_tool
-async def _coordinate_workflow(self, workflow_description: str) -> str:
-    """Coordinate a multi-step workflow across multiple agents."""
-    steps = [
-        "1. Check inventory availability",
-        "2. Verify pricing",
-        "3. Process sale",
-        "4. Update inventory",
-        "5. Generate confirmation"
-    ]
-
-    workflow_results = []
-    for step in steps:
-        # Execute each step
-        if "inventory" in step.lower():
-            result = await self.db_agent.run_task(f"Check current inventory status")
-        elif "sale" in step.lower() or "process" in step.lower():
-            result = await self.sales_agent.run_task(f"Process the sale transaction")
-        else:
-            result = f"Step {step} completed"
-        
-        workflow_results.append(f"{step}: {result}")
-    
-    return "\n".join(workflow_results)
-
-async def run_task(self, message: str) -> str:
-    """Execute a task using the orchestrator agent."""
-    result = await Runner.run(self.agent, message)
-    return result.final_output
+    async def run_task(self, message: str) -> str:
+        result = await Runner.run(self.agent, message)
+        return result.final_output
